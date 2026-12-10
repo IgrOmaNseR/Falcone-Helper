@@ -2,7 +2,7 @@
 
 script_author("IgrOmaNseR, Claude")
 script_name("Falcone Helper")
-script_version("3.3")
+script_version("3.4")
 script_properties("work-in-pause")
 
 local fa = require("fAwesome6")
@@ -5522,8 +5522,6 @@ local hi = function ()
         print(c[1] .. " - " .. c[2])
     end
 
-    sendHelperMessage("Обновления скрипта в телеграм боте - https://t.me/nelsontoolsbot")
-    sendHelperMessage("Поддержи создателя подпиской - https://t.me/fakezoff")
 end
 
 addEventHandler("onReceivePacket", function (id, bs)
