@@ -2,7 +2,7 @@
 
 script_author("IgrOmaNseR, Claude")
 script_name("Falcone Helper")
-script_version("3.2")
+script_version("3.3")
 script_properties("work-in-pause")
 
 local fa = require("fAwesome6")
@@ -767,7 +767,29 @@ local HandleWindowAlpha = function (bool_val, key)
         ui[key] = math.max(0.0, ui[key] - speed)
     end
 
-    return ui[key] * config.ui.nums.menuAlpha[0]
+    imgui.ApplyMenuAlpha()
+
+    return ui[key]
+end
+
+-- прозрачность меню: мен€ет только фон окон (текст и элементы остаютс€ непрозрачными)
+imgui.ApplyMenuAlpha = function ()
+    local k = config.ui.nums.menuAlpha[0]
+    local colors = imgui.GetStyle().Colors
+
+    if not imgui.menuBase then
+        imgui.menuBase = {}
+
+        for _, name in ipairs({ "WindowBg", "ChildBg", "PopupBg", "TitleBg", "TitleBgActive", "TitleBgCollapsed" }) do
+            local c = colors[imgui.Col[name]]
+
+            imgui.menuBase[name] = { c.x, c.y, c.z, c.w }
+        end
+    end
+
+    for name, base in pairs(imgui.menuBase) do
+        colors[imgui.Col[name]] = imgui.ImVec4(base[1], base[2], base[3], base[4] * k)
+    end
 end
 
 imgui.CheckboxHint = function (text, checkbox, hint, func)
@@ -868,7 +890,7 @@ local showNotification = (function ()
         imgui.PushStyleVarFloat(imgui.StyleVar.Alpha, notif.alpha)
         imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, 8.0)
         imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(0, 0))
-        imgui.PushStyleColor(imgui.Col.WindowBg, imgui.ImVec4(0.06, 0.06, 0.06, 0.95))
+        imgui.PushStyleColor(imgui.Col.WindowBg, imgui.ImVec4(0.06, 0.06, 0.06, 0.95 * config.ui.nums.menuAlpha[0]))
 
         if imgui.Begin("##NotificationWindow", _, imgui.WindowFlags.NoDecoration + imgui.WindowFlags.NoInputs + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoSavedSettings) then
             local dl = imgui.GetWindowDrawList()
@@ -956,7 +978,7 @@ local OfferMenu = (function ()
 
         imgui.PushStyleVarFloat(imgui.StyleVar.Alpha, offer.alpha)
         imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, 10.0)
-        imgui.PushStyleColor(imgui.Col.WindowBg, imgui.ImVec4(0.06, 0.06, 0.06, 0.9))
+        imgui.PushStyleColor(imgui.Col.WindowBg, imgui.ImVec4(0.06, 0.06, 0.06, 0.9 * config.ui.nums.menuAlpha[0]))
 
         if imgui.Begin(u8("ѕредложение"), _, imgui.WindowFlags.NoDecoration + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoSavedSettings) then
             local dl, p = imgui.GetWindowDrawList(), imgui.GetWindowPos()
@@ -1184,6 +1206,7 @@ local renderHud = function (st, cfg, edit, visible, spec, player)
         flags = flags + imgui.WindowFlags.NoInputs + imgui.WindowFlags.NoMove
     end
 
+    imgui.ApplyMenuAlpha()
     imgui.PushStyleVarFloat(imgui.StyleVar.Alpha, e)
 
     if imgui.Begin("##hud_" .. spec.id, nil, flags) then
@@ -2959,6 +2982,7 @@ imgui.OnFrame(
 
         imgui.SetNextWindowPos(imgui.ImVec2(resX / 2, resY - 110), imgui.Cond.Always, imgui.ImVec2(0.5, 0.5))
 
+        imgui.ApplyMenuAlpha()
         imgui.PushFont(font)
 
         if imgui.Begin("##rpFloat", nil, imgui.WindowFlags.NoTitleBar + imgui.WindowFlags.NoResize + imgui.WindowFlags.AlwaysAutoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoSavedSettings) then
@@ -4084,7 +4108,7 @@ imgui.OnFrame(
                         imgui.PopItemWidth()
 
                         imgui.PushItemWidth(250)
-                        imgui.Text(u8("ѕрозрачность меню:"))
+                        imgui.Text(u8("ѕрозрачность фона меню (текст не мен€етс€):"))
                         imgui.SliderFloat("##menuAlpha", config.ui.nums.menuAlpha, 0.3, 1.0, "%.2f")
                         if imgui.IsItemDeactivatedAfterEdit() then saveConfig() end
                         imgui.PopItemWidth()
