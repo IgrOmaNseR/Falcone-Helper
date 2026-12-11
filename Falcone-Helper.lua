@@ -2,7 +2,7 @@
 
 script_author("IgrOmaNseR, Claude")
 script_name("Falcone Helper")
-script_version("3.4")
+script_version("3.5")
 script_properties("work-in-pause")
 
 local fa = require("fAwesome6")
@@ -2774,6 +2774,7 @@ local rpLoaded = nil
 local rpBufName = imgui.new.char[128]()
 local rpBufTrig = imgui.new.char[64]()
 local rpBufText = imgui.new.char[RP_TEXT_SIZE]()
+imgui.rpCursor = { pos = nil, cb = nil }
 local rpDelay = imgui.new.int(1500)
 local rpWaitKey = false
 local rpBusy = false
@@ -3205,8 +3206,8 @@ kpk.drawAsu = function ()
         end
 
         if hit then
-            if imgui.CollapsingHeader(u8(string.format("Статья %s. %s", tostring(g.section), tostring(g.description))) .. "##kg" .. gi) then
-                imgui.TextDisabled(u8("Группа (статья и описание):"))
+            if imgui.CollapsingHeader(u8(string.format("Глава %s. %s", tostring(g.section), tostring(g.description))) .. "###kg" .. gi) then
+                imgui.TextDisabled(u8("Глава (номер и описание):"))
 
                 local avail = imgui.GetContentRegionAvail().x
 
@@ -3214,16 +3215,16 @@ kpk.drawAsu = function ()
                 imgui.SameLine()
                 kpk.input(g, "description", "kg" .. gi, avail * 0.78 - 14, 1024)
 
-                imgui.TextDisabled(u8("Подпункты (статья | описание | уровень розыска):"))
+                imgui.TextDisabled(u8("Статьи главы (статья | описание | уровень розыска):"))
 
                 kpk.rows(g.children, "kc" .. gi .. "_", "level", 44, "")
 
-                if AnimButton(u8("Добавить подпункт") .. "##kca" .. gi, imgui.ImVec2(-1, 28)) then
+                if AnimButton(u8("Добавить статью в главу") .. "##kca" .. gi, imgui.ImVec2(-1, 28)) then
                     table.insert(g.children, { section = "1.2", description = "Описание", level = 1 })
                     saveConfig()
                 end
 
-                if AnimButton(u8("Удалить группу целиком") .. "##kgd" .. gi, imgui.ImVec2(-1, 28)) then
+                if AnimButton(u8("Удалить главу целиком") .. "##kgd" .. gi, imgui.ImVec2(-1, 28)) then
                     removeGroup = gi
                 end
 
@@ -3237,7 +3238,7 @@ kpk.drawAsu = function ()
         saveConfig()
     end
 
-    if AnimButton(u8("Добавить статью"), imgui.ImVec2(-1, 32)) then
+    if AnimButton(u8("Добавить главу"), imgui.ImVec2(-1, 32)) then
         table.insert(wanteds, { section = "1.1 УК", description = "Описание", children = { { section = "1.2 УК", description = "Описание", level = 1 } } })
         saveConfig()
     end
@@ -3429,6 +3430,7 @@ imgui.OnFrame(
                     setBuf(rpBufName, u8(e.name or ""), 128)
                     setBuf(rpBufTrig, u8(e.cmd or ""), 64)
                     setBuf(rpBufText, u8(e.text or ""), RP_TEXT_SIZE)
+                    imgui.rpCursor.pos = nil
                     rpDelay[0] = tonumber(e.delay) or 1500
                     rpLoaded = e
                     rpWaitKey = false
@@ -3514,8 +3516,8 @@ imgui.OnFrame(
 
                     imgui.TextWrapped(u8("Строки отыгровки - по одной на строку (/me, /do, /s, обычный текст)."))
 
-                    -- быстрая вставка аргументов (добавляются в конец текста)
-                    imgui.TextDisabled(u8("Нажмите, чтобы вставить аргумент в конец текста:"))
+                    -- быстрая вставка аргументов (в позицию курсора)
+                    imgui.TextDisabled(u8("Поставьте курсор в нужную строку и нажмите, чтобы вставить аргумент:"))
 
                     local tags = {
                         { "{id}", "ID игрока: первое слово после команды (/pda 25), если его нет - ID вашей цели" },
@@ -3554,10 +3556,21 @@ imgui.OnFrame(
 
                         if imgui.SmallButton(tag .. "##tag" .. ti .. "_" .. uid) then
                             local cur = ffi.string(rpBufText)
+                            local pos = math.max(0, math.min(imgui.rpCursor.pos or #cur, #cur))
+                            local before, after = cur:sub(1, pos), cur:sub(pos + 1)
+                            local ins = tag
 
-                            if #cur > 0 and not cur:find("%s$") then cur = cur .. " " end
+                            if tag:find("^{wait") then
+                                -- пауза - отдельной строкой
+                                if #before > 0 and not before:find("\n$") then ins = "\n" .. ins end
+                                if #after > 0 and not after:find("^\r?\n") then ins = ins .. "\n" end
+                            else
+                                if #before > 0 and not before:find("%s$") then ins = " " .. ins end
+                                if #after > 0 and not after:find("^%s") then ins = ins .. " " end
+                            end
 
-                            cur = cur .. tag
+                            cur = before .. ins .. after
+                            imgui.rpCursor.pos = #before + #ins
 
                             setBuf(rpBufText, cur, RP_TEXT_SIZE)
 
@@ -3574,7 +3587,25 @@ imgui.OnFrame(
 
                     local avail = imgui.GetContentRegionAvail()
 
-                    if imgui.InputTextMultiline("##rpText" .. uid, rpBufText, RP_TEXT_SIZE, imgui.ImVec2(avail.x, math.max(120, avail.y))) then
+                    if not imgui.rpCursor.cb then
+                        pcall(function ()
+                            imgui.rpCursor.cb = ffi.cast("int (*)(ImGuiInputTextCallbackData*)", function (data)
+                                imgui.rpCursor.pos = data.CursorPos
+
+                                return 0
+                            end)
+                        end)
+                    end
+
+                    local changed
+
+                    if imgui.rpCursor.cb then
+                        changed = imgui.InputTextMultiline("##rpText" .. uid, rpBufText, RP_TEXT_SIZE, imgui.ImVec2(avail.x, math.max(120, avail.y)), imgui.InputTextFlags.CallbackAlways, imgui.rpCursor.cb)
+                    else
+                        changed = imgui.InputTextMultiline("##rpText" .. uid, rpBufText, RP_TEXT_SIZE, imgui.ImVec2(avail.x, math.max(120, avail.y)))
+                    end
+
+                    if changed then
                         e.text = u8:decode(ffi.string(rpBufText))
                         rpDirty, rpDirtyAt = true, os.clock()
                     end
@@ -4277,7 +4308,7 @@ imgui.OnFrame(
                     local is_match = #searchText == 0 or string.find(lower(wanted.description), lower(searchText))
 
                     RenderAnimated("wanted_group_" .. indexWanted, is_match, alpha, function ()
-                        local is_open = imgui.CollapsingHeader(u8(string.format("Статья %s. %s ##" .. indexWanted, wanted.section, wanted.description)))
+                        local is_open = imgui.CollapsingHeader(u8(string.format("Глава %s. %s", wanted.section, wanted.description)) .. "###wg" .. indexWanted)
 
                         RenderAnimated("wanted_child_" .. indexWanted, is_open, alpha, function ()
                             for indexChildren, children in pairs(wanted.children) do
@@ -4356,7 +4387,7 @@ imgui.OnFrame(
                             if config.ui.bools.redactMode[0] then
                                 imgui.Separator()
 
-                                if AnimButton(u8("Добавить подпункт"), imgui.ImVec2(imgui.GetWindowSize().x - 25, 30)) then
+                                if AnimButton(u8("Добавить статью в главу"), imgui.ImVec2(imgui.GetWindowSize().x - 25, 30)) then
                                     table.insert(wanted.children, {
                                         section = "1.2",
                                         description = "Описание",
@@ -4366,7 +4397,7 @@ imgui.OnFrame(
                                     saveConfig()
                                 end
 
-                                if AnimButton(u8("Изменить группу"), imgui.ImVec2(imgui.GetWindowSize().x - 25, 30)) then
+                                if AnimButton(u8("Изменить главу"), imgui.ImVec2(imgui.GetWindowSize().x - 25, 30)) then
                                     setBuf(config.ui.punishment.section, u8(wanted.section), 64)
                                     setBuf(config.ui.punishment.description, u8(wanted.description), 4096)
 
@@ -4377,7 +4408,7 @@ imgui.OnFrame(
                                     imgui.SetWindowSizeVec2(imgui.ImVec2(500, 425))
 
                                     imgui.PushItemWidth(475)
-                                    imgui.Text(u8("Статья:"))
+                                    imgui.Text(u8("Глава:"))
                                     imgui.InputText("##section", config.ui.punishment.section, 64)
 
                                     imgui.Separator()
@@ -4412,7 +4443,7 @@ imgui.OnFrame(
                                     imgui.End()
                                 end
 
-                                if AnimButton(u8("Удалить группу"), imgui.ImVec2(imgui.GetWindowSize().x - 25, 30)) then
+                                if AnimButton(u8("Удалить главу"), imgui.ImVec2(imgui.GetWindowSize().x - 25, 30)) then
                                     table.remove(wanteds, indexWanted)
 
                                     saveConfig()
@@ -4423,7 +4454,7 @@ imgui.OnFrame(
                 end
 
                 if config.ui.bools.redactMode[0] then
-                    if AnimButton(u8("Добавить статью"), imgui.ImVec2(imgui.GetWindowSize().x - 25, 35)) then
+                    if AnimButton(u8("Добавить главу"), imgui.ImVec2(imgui.GetWindowSize().x - 25, 35)) then
                         table.insert(wanteds, {
                             section = "1.1 УК",
                             description = "Описание",
@@ -4444,7 +4475,7 @@ imgui.OnFrame(
                 imgui.Text(u8("УК не настроено!"))
 
                 if config.ui.bools.redactMode[0] then
-                    if AnimButton(u8("Добавить статью"), imgui.ImVec2(imgui.GetWindowSize().x - 25, 35)) then
+                    if AnimButton(u8("Добавить главу"), imgui.ImVec2(imgui.GetWindowSize().x - 25, 35)) then
                         table.insert(wanteds, {
                             section = "1.1 УК",
                             description = "Описание",
