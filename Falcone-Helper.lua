@@ -2,7 +2,7 @@
 
 script_author("IgrOmaNseR, Claude")
 script_name("Falcone Helper")
-script_version("3.5")
+script_version("3.6")
 script_properties("work-in-pause")
 
 local fa = require("fAwesome6")
@@ -4305,13 +4305,28 @@ imgui.OnFrame(
                 imgui.BeginChild("WantedList", imgui.ImVec2(0, 0), true, imgui.WindowFlags.NoScrollbar)
 
                 for indexWanted, wanted in pairs(wanteds) do
-                    local is_match = #searchText == 0 or string.find(lower(wanted.description), lower(searchText))
+                    -- поиск по главе и по её статьям (обычный текст, без шаблонов)
+                    local needle = lower(searchText)
+                    local groupHit = #needle == 0 or lower(tostring(wanted.description)):find(needle, 1, true) or lower(tostring(wanted.section)):find(needle, 1, true)
+                    local visible = {}
+
+                    for ci, child in ipairs(wanted.children or {}) do
+                        if groupHit or lower(tostring(child.description)):find(needle, 1, true) or lower(tostring(child.section)):find(needle, 1, true) then
+                            visible[#visible + 1] = { ci, child }
+                        end
+                    end
+
+                    local is_match = #visible > 0 or (groupHit and #(wanted.children or {}) == 0)
 
                     RenderAnimated("wanted_group_" .. indexWanted, is_match, alpha, function ()
+                        if #needle > 0 and imgui.SetNextItemOpen then imgui.SetNextItemOpen(true, imgui.Cond.Always) end
+
                         local is_open = imgui.CollapsingHeader(u8(string.format("Глава %s. %s", wanted.section, wanted.description)) .. "###wg" .. indexWanted)
 
                         RenderAnimated("wanted_child_" .. indexWanted, is_open, alpha, function ()
-                            for indexChildren, children in pairs(wanted.children) do
+                            for _, item in ipairs(visible) do
+                                local indexChildren, children = item[1], item[2]
+
                                 local width = imgui.GetContentRegionAvail().x
                                 local sectionW = math.min(width * 0.4, math.max(width * 0.0925, imgui.CalcTextSize(u8(children.section)).x + 24))
                                 local descriptionMenu = fitText(children.description, width * 0.9425 - sectionW - 24)
@@ -4532,7 +4547,7 @@ imgui.OnFrame(
                 imgui.BeginChild("FederalList", imgui.ImVec2(0, 0), true, imgui.WindowFlags.NoScrollbar)
 
                 for indexFederal, federal in pairs(federals) do
-                    local is_match = #searchText == 0 or string.find(lower(federal.description), lower(searchText))
+                    local is_match = #searchText == 0 or (lower(tostring(federal.description)):find(lower(searchText), 1, true) or lower(tostring(federal.section)):find(lower(searchText), 1, true))
 
                     RenderAnimated("fed_item_" .. indexFederal, is_match, alpha, function ()
                         local width = imgui.GetContentRegionAvail().x
@@ -4661,7 +4676,7 @@ imgui.OnFrame(
                 imgui.BeginChild("AdminList", imgui.ImVec2(0, 0), true, imgui.WindowFlags.NoScrollbar)
 
                 for indexAdministrative, administrative in pairs(administratives) do
-                    local is_match = #searchText == 0 or string.find(lower(administrative.description), lower(searchText))
+                    local is_match = #searchText == 0 or (lower(tostring(administrative.description)):find(lower(searchText), 1, true) or lower(tostring(administrative.section)):find(lower(searchText), 1, true))
 
                     RenderAnimated("admin_item_" .. indexAdministrative, is_match, alpha, function ()
                         local width = imgui.GetContentRegionAvail().x
