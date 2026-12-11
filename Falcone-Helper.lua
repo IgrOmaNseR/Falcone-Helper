@@ -2,7 +2,7 @@
 
 script_author("IgrOmaNseR, Claude")
 script_name("Falcone Helper")
-script_version("3.6")
+script_version("3.7")
 script_properties("work-in-pause")
 
 local fa = require("fAwesome6")
@@ -283,6 +283,7 @@ end
 local commandList = {
     { "/fh", "Главное меню хелпера (по умолчанию F3)" },
     { "/fhupdate", "Проверить обновление хелпера" },
+    { "/fhcrash", "Показать последние записи краш-журнала" },
     { "/asu [id]", "Умный розыск" },
     { "/agwarn [id]", "Умное ГПШ" },
     { "/aticket [id]", "Умная выдача штрафов" },
@@ -810,6 +811,128 @@ imgui.CheckboxHint = function (text, checkbox, hint, func)
     end
 
     imgui.Separator()
+end
+
+-- =========================================================
+--                       КРАШ-ИНФОРМЕР
+-- =========================================================
+-- 1) ошибки Lua в окнах пишутся в config\Falcone-Helper-crash.log и выводятся в чат;
+-- 2) пока игра работает, в файл-флаг раз в секунду пишется состояние (окна, вкладка, поиск, последняя команда).
+--    Если флаг остался с прошлого раза - игра закрылась аварийно, и хелпер покажет, что происходило перед этим.
+local crash = {
+    file = getWorkingDirectory() .. "\\config\\Falcone-Helper-crash.log",
+    flag = getWorkingDirectory() .. "\\config\\Falcone-Helper-session.flag",
+    action = "", cmd = "", last = "", lastAt = 0
+}
+
+crash.write = function (path, text, mode)
+    local f = io.open(path, mode or "ab")
+
+    if f then
+        f:write(text)
+        f:close()
+    end
+end
+
+crash.log = function (text)
+    crash.write(crash.file, os.date("[%Y-%m-%d %H:%M:%S] ") .. text .. "\r\n")
+end
+
+crash.snapshot = function ()
+    local open = {}
+
+    for name, window in pairs(config.ui.window) do
+        if window[0] then open[#open + 1] = name end
+    end
+
+    table.sort(open)
+
+    return string.format("версия %s; открыты окна: %s; вкладка меню: %d; последнее окно: %s; поиск: \"%s\"; последняя команда: %s",
+        tostring(thisScript().version), #open > 0 and table.concat(open, ",") or "нет", activeTab[0], tostring(crash.action),
+        u8:decode(ffi.string(config.ui.search.description)), tostring(crash.cmd))
+end
+
+-- запись состояния в файл-флаг (не чаще раза в секунду и только при изменении)
+crash.tick = function ()
+    local now = os.clock()
+
+    if now - crash.lastAt < 1.0 then return end
+
+    crash.lastAt = now
+
+    local snap = crash.snapshot()
+
+    if snap ~= crash.last then
+        crash.last = snap
+        crash.write(crash.flag, snap, "wb")
+    end
+end
+
+-- при старте: остался ли флаг от аварийно завершённого сеанса
+crash.check = function ()
+    local f = io.open(crash.flag, "rb")
+
+    if not f then return end
+
+    local content = f:read("*a") or ""
+    f:close()
+
+    os.remove(crash.flag)
+
+    if #content > 0 then
+        crash.log("Предыдущий сеанс завершился аварийно. Состояние перед этим: " .. content)
+
+        sendHelperMessage("Прошлый сеанс игры завершился аварийно. Последнее состояние: " .. content)
+        sendHelperMessage("Подробности в файле moonloader\\config\\Falcone-Helper-crash.log (команда /fhcrash)")
+    end
+end
+
+crash.clean = function ()
+    os.remove(crash.flag)
+end
+
+crash.wrap = function (fn)
+    return function (...)
+        local a1, a2, a3 = ...
+
+        local ok, err = xpcall(function ()
+            return fn(a1, a2, a3)
+        end, function (e)
+            return debug.traceback(tostring(e), 2)
+        end)
+
+        if not ok then
+            crash.log("Ошибка Lua в окне \"" .. tostring(crash.action) .. "\": " .. err .. " | " .. crash.snapshot())
+
+            sampAddChatMessage("[Falcone Helper]: Ошибка в окне \"" .. tostring(crash.action) .. "\": " .. tostring(err):match("^[^\n]+") .. " (полный текст: /fhcrash)", 0xFFFF6B6B)
+
+            error(err, 0)
+        end
+    end
+end
+
+-- запоминаем, какое окно рисуется (последнее перед сбоем)
+do
+    local origBegin = imgui.Begin
+
+    imgui.Begin = function (name, ...)
+        crash.action = name
+
+        return origBegin(name, ...)
+    end
+
+    local origOnFrame = imgui.OnFrame
+
+    imgui.OnFrame = function (...)
+        local args = { ... }
+        local n = select("#", ...)
+
+        for i = 2, n do
+            if type(args[i]) == "function" then args[i] = crash.wrap(args[i]) end
+        end
+
+        return origOnFrame(unpack(args, 1, n))
+    end
 end
 
 -- переключатель: включён - зелёный, выключен - красный
@@ -5427,6 +5550,8 @@ sampev.onShowDialog = function (dialogId, style, title, button1, button2, text)
 end
 
 sampev.onSendCommand = function (command)
+    crash.cmd = command:match("^(/%S+)") or ""
+
     if rpHandleCommand(command) then return false end
 
     takeID = command:match("^/take (.+)") or takeID
@@ -5890,6 +6015,29 @@ local registerCommands = function ()
 
     -- === Справка ===
     sampRegisterChatCommand("fhelp", printCommandsToChat)
+    sampRegisterChatCommand("fhcrash", function ()
+        local f = io.open(crash.file, "rb")
+
+        if not f then return sendHelperMessage("Краш-журнал пуст: ошибок не было.") end
+
+        local content = f:read("*a") or ""
+        f:close()
+
+        local lines = {}
+
+        for line in content:gmatch("[^\r\n]+") do
+            if line:find("^%[%d%d%d%d%-") then lines[#lines + 1] = line end
+        end
+
+        if #lines == 0 then return sendHelperMessage("Краш-журнал пуст: ошибок не было.") end
+
+        for i = math.max(1, #lines - 3), #lines do
+            sendHelperMessage(lines[i]:sub(1, 400))
+        end
+
+        sendHelperMessage("Полный журнал: moonloader\\config\\Falcone-Helper-crash.log")
+    end)
+
     sampRegisterChatCommand("fhupdate", function ()
         updater.start(true)
     end)
@@ -5939,6 +6087,8 @@ function main()
     repeat wait(0) until sampIsLocalPlayerSpawned()
 
     loadConfig()
+
+    crash.check()
 
     local sx, sy = getScreenResolution()
 
@@ -5990,6 +6140,7 @@ function main()
             rpTick()
             cloud.tick()
             updater.tick()
+            crash.tick()
 
             -- отложенное сохранение блокнота (не пишем файл на каждую букву)
             if noteDirty and (os.clock() - noteDirtyAt > 1.0 or not config.ui.window.notepad[0]) then
@@ -6003,6 +6154,8 @@ end
 
 function onScriptTerminate(script, isQuit)
     if script == thisScript() then
+        crash.clean()
+
         for id in pairs(qn.notifies) do
             qnRemove(id)
         end
